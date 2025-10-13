@@ -9,7 +9,7 @@ Base = declarative_base()
 
 
 # models.py
-from sqlalchemy import Column, Integer, String, Enum, ForeignKey, Date
+from sqlalchemy import Column, Integer, String, Enum, ForeignKey, Date, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.ext.declarative import declarative_base
 
