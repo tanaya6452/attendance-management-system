@@ -492,7 +492,7 @@ def get_announcements():
             images = []
             if ann.images:
                 for fname in ann.images.split(','):
-                    only_fname = os.path.basename(fname.lstrip('/\'))
+                    only_fname = os.path.basename(fname.lstrip('/\\'))
                     images.append(f"/announcement_images/{only_fname}")
             result.append({
                 'id': ann.id,
@@ -639,7 +639,7 @@ def delete_announcement(announcement_id):
         # Delete associated images from filesystem
         if announcement.images:
             for fname in announcement.images.split(','):
-                only_fname = os.path.basename(fname.lstrip('/\'))
+                only_fname = os.path.basename(fname.lstrip('/\\'))
                 img_path = os.path.join(ANNOUNCEMENT_IMAGE_FOLDER, only_fname)
                 if os.path.isfile(img_path):
                     try:
@@ -809,11 +809,22 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 MODEL_PATH = os.path.join(BASE_DIR, 'lbph_model.yml')
 
 def get_label_mapping():
-    # labels: username -> integer id
-    users = [d for d in os.listdir(UPLOAD_FOLDER) if os.path.isdir(os.path.join(UPLOAD_FOLDER,d))]
-    users.sort()
-    mapping = {user: idx+1 for idx, user in enumerate(users)}
-    return mapping
+    # labels: username -> profile_id
+    db = SessionLocal()
+    try:
+        student_role = db.query(Role).filter_by(role_name='Student').first()
+        if not student_role:
+            return {}
+        
+        profiles = db.query(Profile).filter_by(role_id=student_role.role_id).all()
+        mapping = {}
+        for p in profiles:
+            user = db.query(User).filter_by(user_id=p.user_id).first()
+            if user:
+                mapping[user.username] = p.profile_id
+        return mapping
+    finally:
+        db.close()
 
 def train_model():
     # Train LBPH from images in uploads/
@@ -910,11 +921,21 @@ def mark_attendance():
         except Exception as e:
             db.close()
             return jsonify({'ok': False, 'msg': 'Invalid image'}), 400
-        label, conf = recognizer.predict(arr)
-        # Map label to username
-        label_mapping = get_label_mapping()
-        inv_label_mapping = {v: k for k, v in label_mapping.items()}
-        predicted_username = inv_label_mapping.get(label)
+        
+        predicted_profile_id, conf = recognizer.predict(arr)
+        
+        # Get the profile and user for the predicted profile_id
+        predicted_profile = db.query(Profile).filter_by(profile_id=predicted_profile_id).first()
+        if not predicted_profile:
+            db.close()
+            return jsonify({'ok': False, 'msg': f'Unknown face detected.', 'conf': float(conf)}), 400
+            
+        predicted_user = db.query(User).filter_by(user_id=predicted_profile.user_id).first()
+        if not predicted_user:
+            db.close()
+            return jsonify({'ok': False, 'msg': f'Unknown face detected.', 'conf': float(conf)}), 400
+
+        predicted_username = predicted_user.username
 
         if already_marked:
             db.close()
@@ -990,4 +1011,4 @@ def uploaded_file(filename):
 
 if __name__=='__main__':
     print('Starting backend with OpenCV LBPH face recognition (no dlib required).')
-    app.run(debug=True)
+    app.run(port=3000, debug=True)
