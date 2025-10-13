@@ -2,7 +2,7 @@ from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 from sqlalchemy import create_engine, Column, Integer, String, DateTime, Boolean
 from sqlalchemy.orm import sessionmaker
-import os, datetime, uuid, traceback, io
+import os, datetime, uuid, traceback, io, random, string, re
 from PIL import Image
 import numpy as np
 import cv2
@@ -492,7 +492,7 @@ def get_announcements():
             images = []
             if ann.images:
                 for fname in ann.images.split(','):
-                    only_fname = os.path.basename(fname.lstrip('/\\'))
+                    only_fname = os.path.basename(fname.lstrip('/\'))
                     images.append(f"/announcement_images/{only_fname}")
             result.append({
                 'id': ann.id,
@@ -639,7 +639,7 @@ def delete_announcement(announcement_id):
         # Delete associated images from filesystem
         if announcement.images:
             for fname in announcement.images.split(','):
-                only_fname = os.path.basename(fname.lstrip('/\\'))
+                only_fname = os.path.basename(fname.lstrip('/\'))
                 img_path = os.path.join(ANNOUNCEMENT_IMAGE_FOLDER, only_fname)
                 if os.path.isfile(img_path):
                     try:
@@ -728,6 +728,81 @@ def add_student():
         return jsonify({'ok': False, 'msg': str(e)}), 500
     finally:
         db.close()
+
+# API to register a new student with generated username and password
+@app.route('/admin/register-student', methods=['POST'])
+def register_student():
+    data = request.get_json() or {}
+    first_name = data.get('first_name')
+    last_name = data.get('last_name')
+    email_id = data.get('email_id')
+
+    # Token can be sent in header or body
+    token = request.headers.get('Authorization') or data.get('token')
+    if not token or not token.startswith('demo-'):
+        return jsonify({'ok': False, 'msg': 'Missing or invalid token'}), 401
+
+    acting_username = token.replace('demo-', '', 1)
+    db = SessionLocal()
+    try:
+        acting_user = db.query(User).filter_by(username=acting_username).first()
+        if not acting_user:
+            return jsonify({'ok': False, 'msg': 'Invalid user for token'}), 401
+
+        acting_profile = db.query(Profile).filter_by(user_id=acting_user.user_id).first()
+        acting_role = db.query(Role).filter_by(role_id=acting_profile.role_id).first() if acting_profile else None
+        if not acting_role or acting_role.role_name not in ('Teacher', 'Admin'):
+            return jsonify({'ok': False, 'msg': 'Only Teacher or Admin can add students'}), 403
+
+        if not all([first_name, last_name, email_id]):
+            return jsonify({'ok': False, 'msg': 'first_name, last_name, and email_id are required'}), 400
+
+        if not re.match(r"[^@]+@[^@]+\.[^@]+", email_id):
+            return jsonify({'ok': False, 'msg': 'Invalid email format'}), 400
+
+        # Check if email already exists
+        if db.query(Profile).filter_by(email_id=email_id).first():
+            return jsonify({'ok': False, 'msg': 'Email already exists'}), 400
+
+        # Generate username
+        base_username = f"{first_name.lower()}.{last_name.lower()}"
+        username = base_username
+        counter = 1
+        while db.query(User).filter_by(username=username).first():
+            username = f"{base_username}{counter}"
+            counter += 1
+
+        # Generate password
+        password = ''.join(random.choices(string.ascii_letters + string.digits, k=8))
+
+        # Get Student role
+        student_role = db.query(Role).filter_by(role_name='Student').first()
+        if not student_role:
+            return jsonify({'ok': False, 'msg': 'Student role not found'}), 500
+
+        # Create user first
+        user = User(username=username, password=password)
+        db.add(user)
+        db.flush()  # get user_id after insert
+
+        # Now create profile for the user
+        profile = Profile(
+            user_id=user.user_id,
+            role_id=student_role.role_id,
+            first_name=first_name,
+            last_name=last_name,
+            email_id=email_id
+        )
+        db.add(profile)
+        db.commit()
+
+        return jsonify({'ok': True, 'msg': 'Student registered successfully', 'username': username, 'password': password})
+    except Exception as e:
+        db.rollback()
+        return jsonify({'ok': False, 'msg': str(e)}), 500
+    finally:
+        db.close()
+
 
 UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
