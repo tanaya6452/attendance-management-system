@@ -1,9 +1,27 @@
-
-# Ignore virtual environment
+# Virtual Environment
 venv/
 
-# Ignore SQLite database file
+# Python Cache
+__pycache__/
+*.pyc
+
+# Environment Variables
+.env
+
+# Database
 database.db
 
-# Ignore upload folder
+# Uploaded Images
 upload/
+uploads/
+
+# Face Recognition Model
+lbph_model.yml
+
+# IDE Files
+.vscode/
+.idea/
+
+# OS Files
+.DS_Store
+Thumbs.db
